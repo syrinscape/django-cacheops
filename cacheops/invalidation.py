@@ -36,11 +36,12 @@ def invalidate_dict(model, obj_dict):
     def _invalidate_children(model):
         # Iterate related objects, looking for MTI child models.
         for ro in model._meta.get_all_related_objects():
+            related_model = getattr(ro, 'related_model', ro.model)
             # If the model is a parent of the related object model, then it must
             # be an MTI child.
-            if model in ro.opts.parents:
-                _invalidate(ro.model)
-                _invalidate_children(ro.model)  # Recurse
+            if model in related_model._meta.parents:
+                _invalidate(related_model)
+                _invalidate_children(related_model)  # Recurse
 
     _invalidate(model)
     _invalidate_children(model)
@@ -73,11 +74,12 @@ def invalidate_model(model):
     def _invalidate_children(model):
         # Iterate related objects, looking for MTI child models.
         for ro in model._meta.get_all_related_objects():
+            related_model = getattr(ro, 'related_model', ro.model)
             # If the model is a parent of the related object model, then it must
             # be an MTI child.
-            if model in ro.opts.parents:
-                _invalidate(ro.model)
-                _invalidate_children(ro.model)  # Recurse
+            if model in related_model._meta.parents:
+                _invalidate(related_model)
+                _invalidate_children(related_model)  # Recurse
 
     _invalidate(model)
     _invalidate_children(model)

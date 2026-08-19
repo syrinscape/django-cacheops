@@ -839,6 +839,52 @@ class ProxyTests(BaseTestCase):
                          Video)
 
 
+class MultitableInheritanceInvalidationTests(TestCase):
+    def test_invalidate_dict_includes_child_models(self):
+        from cacheops import invalidation
+        original_load_script = invalidation.load_script
+        invalidated_tables = []
+
+        def load_script_stub(name):
+            def invalidate_stub(**kwargs):
+                invalidated_tables.append(kwargs['args'][0])
+            return invalidate_stub
+
+        invalidation.load_script = load_script_stub
+        try:
+            invalidation.invalidate_dict(Media, {'id': 1})
+        finally:
+            invalidation.load_script = original_load_script
+
+        self.assertEqual(invalidated_tables, [
+            'tests_media',
+            'tests_movie',
+        ])
+
+    def test_invalidate_model_includes_child_models(self):
+        class RedisStub(object):
+            def __init__(self):
+                self.keys_calls = []
+
+            def keys(self, pattern):
+                self.keys_calls.append(pattern)
+                return []
+
+        from cacheops import invalidation
+        original_redis_client = invalidation.redis_client
+        redis_client = RedisStub()
+        invalidation.redis_client = redis_client
+        try:
+            invalidate_model(Media)
+        finally:
+            invalidation.redis_client = original_redis_client
+
+        self.assertEqual(redis_client.keys_calls, [
+            'conj:tests_media:*',
+            'conj:tests_movie:*',
+        ])
+
+
 class MultitableInheritanceTests(BaseTestCase):
     @unittest.expectedFailure
     def test_sub_added(self):
