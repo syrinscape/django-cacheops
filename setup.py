@@ -28,7 +28,7 @@ setup(
     install_requires=[
         'django>=1.8',
         'redis>=2.9.1',
-        'funcy>=1.8,<2.0',
+        'funcy>=1.9,<2.0',
         'six>=1.4.0',
     ],
     classifiers=[
