@@ -18,6 +18,7 @@ from django.db.models.manager import BaseManager
 from django.db.models.query import QuerySet
 from django.db.models.sql.datastructures import EmptyResultSet
 from django.db.models.signals import pre_save, post_save, post_delete, m2m_changed
+from django.db.transaction import atomic
 
 from .conf import model_profile, settings, ALL_OPS
 from .utils import monkey_mix, stamp_fields, func_cache_key, cached_view_fab, family_has_profile
@@ -417,19 +418,22 @@ class QuerySetMixin(object):
         return objs
 
     def invalidated_update(self, **kwargs):
-        clone = self._clone().nocache()
+        clone = self._clone().nocache().select_related(None)
         clone._for_write = True  # affects routing
 
-        objects = list(clone)
-        rows = clone.update(**kwargs)
+        with atomic(using=clone.db):
+            objects = list(clone.select_for_update())
+            rows = clone.update(**kwargs)
 
-        # TODO: do not refetch objects but update with kwargs in simple cases?
-        # We use clone database to fetch new states, as this is the db they were written to.
-        # Using router with new_objects may fail, using self may return slave during lag.
-        pks = {obj.pk for obj in objects}
-        new_objects = self.model.objects.filter(pk__in=pks).using(clone.db)
+            # TODO: do not refetch objects but update with kwargs in simple cases?
+            # We use clone database to fetch new states, as this is the db they were written to.
+            # Using router with new_objects may fail, using self may return slave during lag.
+            pks = {obj.pk for obj in objects}
+            new_objects = self.model.objects.filter(pk__in=pks).using(clone.db)
+
         for obj in chain(objects, new_objects):
             invalidate_obj(obj, using=clone.db)
+
         return rows
 
 
