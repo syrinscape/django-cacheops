@@ -29,18 +29,45 @@ def invalidate_keys(*keys):
         redis_client.delete(*keys)
 
 
+@memoize
+def _get_invalidation_models(model):
+    model = model._meta.concrete_model
+    models = [model]
+
+    def add_children(parent):
+        for relation in parent._meta.get_fields(include_hidden=True):
+            related_model = getattr(relation, 'related_model', None)
+            if related_model is None or parent not in related_model._meta.parents:
+                continue
+            related_model = related_model._meta.concrete_model
+            if related_model not in models:
+                models.append(related_model)
+                add_children(related_model)
+
+    add_children(model)
+    for parent in model._meta.parents:
+        parent = parent._meta.concrete_model
+        if parent not in models:
+            models.append(parent)
+
+    return tuple(models)
+
+
 @queue_when_in_transaction
 @handle_connection_failure
 def invalidate_dict(model, obj_dict, using=DEFAULT_DB_ALIAS):
     if no_invalidation.active or not settings.CACHEOPS_ENABLED:
         return
     model = model._meta.concrete_model
-    prefix = get_prefix(_cond_dnfs=[(model._meta.db_table, list(obj_dict.items()))], dbs=[using])
-    load_script('invalidate', strip=redis_can_unlink())(keys=[prefix], args=[
-        model._meta.db_table,
-        json.dumps(obj_dict, default=str)
-    ])
-    cache_invalidated.send(sender=model, obj_dict=obj_dict)
+    for invalidation_model in _get_invalidation_models(model):
+        prefix = get_prefix(
+            _cond_dnfs=[(invalidation_model._meta.db_table, list(obj_dict.items()))],
+            dbs=[using],
+        )
+        load_script('invalidate', strip=redis_can_unlink())(keys=[prefix], args=[
+            invalidation_model._meta.db_table, json.dumps(obj_dict, default=str)
+        ])
+        cache_invalidated.send(sender=invalidation_model, obj_dict=obj_dict)
 
 
 def invalidate_obj(obj, using=DEFAULT_DB_ALIAS):
@@ -62,15 +89,17 @@ def invalidate_model(model, using=DEFAULT_DB_ALIAS):
     if no_invalidation.active or not settings.CACHEOPS_ENABLED:
         return
     model = model._meta.concrete_model
-    # NOTE: if we use sharding dependent on DNF then this will fail,
-    #       which is ok, since it's hard/impossible to predict all the shards
-    prefix = get_prefix(tables=[model._meta.db_table], dbs=[using])
-    conjs_keys = redis_client.keys('%sconj:%s:*' % (prefix, model._meta.db_table))
-    if conjs_keys:
-        cache_keys = redis_client.sunion(conjs_keys)
-        keys = list(cache_keys) + conjs_keys
-        invalidate_keys(*keys)
-    cache_invalidated.send(sender=model, obj_dict=None)
+    for invalidation_model in _get_invalidation_models(model):
+        # NOTE: if we use sharding dependent on DNF then this will fail,
+        #       which is ok, since it's hard/impossible to predict all the shards
+        prefix = get_prefix(tables=[invalidation_model._meta.db_table], dbs=[using])
+        conjs_keys = redis_client.keys(
+            '%sconj:%s:*' % (prefix, invalidation_model._meta.db_table)
+        )
+        if conjs_keys:
+            cache_keys = redis_client.sunion(conjs_keys)
+            invalidate_keys(*(list(cache_keys) + conjs_keys))
+        cache_invalidated.send(sender=invalidation_model, obj_dict=None)
 
 
 @handle_connection_failure
