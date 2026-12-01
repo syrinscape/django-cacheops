@@ -5,7 +5,7 @@ from django.db import connection, IntegrityError
 from django.db.transaction import atomic
 from django.test import TransactionTestCase
 
-from cacheops.transaction import queue_when_in_transaction
+from cacheops.transaction import queue_when_in_transaction, transaction_states
 
 from .models import Category, Post
 from .utils import run_in_thread
@@ -125,6 +125,26 @@ class TransactionSupportTests(TransactionTestCase):
             cacheops_commit_handler('default')
 
         self.assertEqual(calls, ['cacheops', 'django'])
+
+    def test_callback_database_error_preserves_committed_state(self):
+        error = IntegrityError('Commit callback failed')
+
+        @queue_when_in_transaction
+        def fail(using):
+            raise error
+
+        with self.assertRaises(IntegrityError) as raised:
+            with atomic():
+                obj = get_category()
+                obj.title = 'Committed'
+                obj.save()
+                fail('default')
+
+        self.assertIs(raised.exception, error)
+        self.assertFalse(transaction_states['default'])
+        self.assertEqual(get_category().title, 'Committed')
+        with self.assertNumQueries(0):
+            self.assertEqual(get_category().title, 'Committed')
 
     def test_multidb(self):
         try:

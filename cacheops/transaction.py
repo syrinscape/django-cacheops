@@ -82,7 +82,9 @@ class AtomicMixIn(object):
         try:
             self._no_monkey.__exit__(self, exc_type, exc_value, traceback)
         except DatabaseError:
-            transaction_states[self.using].rollback()
+            # Commit callbacks can raise after the transaction state was cleared.
+            if transaction_states[self.using]:
+                transaction_states[self.using].rollback()
             raise
         else:
             if not connection.closed_in_transaction and exc_type is None and \
