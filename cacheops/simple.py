@@ -12,6 +12,9 @@ from .redis import redis_client, handle_connection_failure
 __all__ = ('cache', 'cached', 'cached_view', 'file_cache', 'CacheMiss', 'FileCache', 'RedisCache')
 
 
+_DEFAULT_TIMEOUT = object()
+
+
 class CacheMiss(Exception):
     pass
 
@@ -36,13 +39,18 @@ class BaseCache(object):
     """
     Simple cache with time-based invalidation
     """
-    def cached(self, timeout=None, extra=None, key_func=func_cache_key):
+    default_timeout = None
+
+    def cached(self, timeout=_DEFAULT_TIMEOUT, extra=None, key_func=func_cache_key):
         """
         A decorator for caching function calls
         """
         # Support @cached (without parentheses) form
         if callable(timeout):
             return self.cached(key_func=key_func)(timeout)
+
+        if timeout is _DEFAULT_TIMEOUT:
+            timeout = self.default_timeout
 
         def decorator(func):
             @wraps(func)
@@ -72,13 +80,17 @@ class BaseCache(object):
             return wrapper
         return decorator
 
-    def cached_view(self, timeout=None, extra=None):
+    def cached_view(self, timeout=_DEFAULT_TIMEOUT, extra=None):
         if callable(timeout):
             return self.cached_view()(timeout)
         return cached_view_fab(self.cached)(timeout=timeout, extra=extra)
 
 
 class RedisCache(BaseCache):
+    @property
+    def default_timeout(self):
+        return settings.CACHEOPS_SIMPLE_DEFAULT_TIMEOUT
+
     def __init__(self, conn):
         self.conn = conn
 

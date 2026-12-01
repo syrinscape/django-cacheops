@@ -16,6 +16,7 @@ class Defaults(namespace):
     CACHEOPS_ENABLED = True
     CACHEOPS_REDIS = {}
     CACHEOPS_DEFAULTS = {}
+    CACHEOPS_SIMPLE_DEFAULT_TIMEOUT = None
     CACHEOPS = {}
     CACHEOPS_PREFIX = lambda query: ''
     CACHEOPS_LRU = False
