@@ -53,7 +53,7 @@ def _get_invalidation_models(model):
     return tuple(models)
 
 
-@queue_when_in_transaction
+@queue_when_in_transaction(run_on_error=True)
 @handle_connection_failure
 def invalidate_dict(model, obj_dict, using=DEFAULT_DB_ALIAS):
     if no_invalidation.active or not settings.CACHEOPS_ENABLED:
@@ -76,7 +76,7 @@ def invalidate_obj(obj, using=DEFAULT_DB_ALIAS):
     invalidate_dict(model, get_obj_dict(model, obj), using=using)
 
 
-@queue_when_in_transaction
+@queue_when_in_transaction(run_on_error=True)
 @handle_connection_failure
 def invalidate_model(model, using=DEFAULT_DB_ALIAS):
     """
