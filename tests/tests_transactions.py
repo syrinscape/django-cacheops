@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 import unittest
 
-from django.db import connection, IntegrityError
+from mock import patch
+
+from django.db import connection, IntegrityError, OperationalError
 from django.db.transaction import atomic
 from django.test import TransactionTestCase
 
@@ -157,3 +159,54 @@ class TransactionSupportTests(TransactionTestCase):
         except IntentionalRollback:
             pass
         self.assertEqual('Changed', get_category().title)
+
+    def test_failed_outer_entry_does_not_poison_retry(self):
+        get_category()
+        error = OperationalError('Could not start transaction')
+        with patch.object(connection, 'set_autocommit', side_effect=error):
+            with self.assertRaises(OperationalError) as raised:
+                with atomic():
+                    self.fail('Body must not run after failed entry')
+        self.assertIs(raised.exception, error)
+        self.assertFalse(transaction_states['default'])
+        with self.assertNumQueries(0):
+            self.assertEqual(get_category().title, 'Django')
+        with atomic():
+            obj = get_category()
+            obj.title = 'Retried'
+            obj.save()
+        self.assertEqual(get_category().title, 'Retried')
+        with self.assertNumQueries(0):
+            self.assertEqual(get_category().title, 'Retried')
+
+    def test_failed_savepoint_entry_preserves_outer_commit(self):
+        with atomic():
+            obj = get_category()
+            obj.title = 'Outer change'
+            obj.save()
+            frame = transaction_states['default'][-1]
+            with patch.object(connection, 'savepoint', side_effect=OperationalError()):
+                with self.assertRaises(OperationalError):
+                    with atomic():
+                        self.fail('Body must not run after failed savepoint')
+            self.assertIs(transaction_states['default'][-1], frame)
+            self.assertTrue(transaction_states.is_dirty(['default']))
+        self.assertEqual(get_category().title, 'Outer change')
+        with self.assertNumQueries(0):
+            self.assertEqual(get_category().title, 'Outer change')
+
+    def test_failed_savepoint_entry_preserves_outer_rollback(self):
+        get_category()
+        with self.assertRaises(IntentionalRollback):
+            with atomic():
+                obj = get_category()
+                obj.title = 'Rolled back'
+                obj.save()
+                with patch.object(connection, 'savepoint', side_effect=OperationalError()):
+                    with self.assertRaises(OperationalError):
+                        with atomic():
+                            pass
+                raise IntentionalRollback()
+        self.assertFalse(transaction_states['default'])
+        with self.assertNumQueries(0):
+            self.assertEqual(get_category().title, 'Django')

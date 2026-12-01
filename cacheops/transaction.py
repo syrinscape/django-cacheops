@@ -73,7 +73,11 @@ class AtomicMixIn(object):
     def __enter__(self):
         entering = not transaction_states[self.using]
         transaction_states[self.using].begin()
-        self._no_monkey.__enter__(self)
+        try:
+            self._no_monkey.__enter__(self)
+        except BaseException:
+            transaction_states[self.using].rollback()
+            raise
         if on_commit and entering:
             on_commit(transaction_states[self.using].commit, self.using)
 
