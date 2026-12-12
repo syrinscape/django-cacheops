@@ -7,8 +7,14 @@ import django
 from django.db.models.query import QuerySet
 from django.db.models.sql import OR
 from django.db.models.sql.query import Query, ExtraWhere
-from django.db.models.sql.where import NothingNode, SubqueryConstraint
+from django.db.models.sql.where import NothingNode
 from django.db.models.lookups import Lookup, Exact, In, IsNull
+# Django 5.2 removed the separate subquery constraint node.
+try:
+    from django.db.models.sql.where import SubqueryConstraint
+except ImportError:
+    SubqueryConstraint = ()
+
 # This thing existed in Django 1.8 and earlier
 try:
     from django.db.models.sql.where import EverythingNode
