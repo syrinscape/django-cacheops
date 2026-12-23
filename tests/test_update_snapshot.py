@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import Group
-from django.test import TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase
 
 
 class UpdateSnapshotTests(TransactionTestCase):
@@ -19,3 +19,28 @@ class UpdateSnapshotTests(TransactionTestCase):
             self.assertEqual(queryset.invalidated_update(name="after"), 1)
 
         self.assertEqual(seen, ["before", "after"])
+
+
+class InheritanceTests(SimpleTestCase):
+    def test_grandchild_invalidates_all_ancestors(self):
+        from django.db import models
+        from django.test.utils import isolate_apps
+
+        from cacheops.invalidation import _get_invalidation_models
+
+        with isolate_apps():
+            class Parent(models.Model):
+                class Meta:
+                    app_label = "tests"
+
+            class Child(Parent):
+                class Meta:
+                    app_label = "tests"
+
+            class Grandchild(Child):
+                class Meta:
+                    app_label = "tests"
+
+            self.assertCountEqual(
+                _get_invalidation_models(Grandchild), [Grandchild, Child, Parent]
+            )

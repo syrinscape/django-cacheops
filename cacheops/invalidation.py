@@ -45,7 +45,7 @@ def _get_invalidation_models(model):
                 add_children(related_model)
 
     add_children(model)
-    for parent in model._meta.parents:
+    for parent in model._meta.get_parent_list():
         parent = parent._meta.concrete_model
         if parent not in models:
             models.append(parent)
