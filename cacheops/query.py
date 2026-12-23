@@ -421,17 +421,18 @@ class QuerySetMixin(object):
         clone._for_write = True  # affects routing
 
         with atomic(using=clone.db):
-            objects = list(clone.select_for_update())
-            rows = clone.update(**kwargs)
-
-            # TODO: do not refetch objects but update with kwargs in simple cases?
-            # We use clone database to fetch new states, as this is the db they were written to.
-            # Using router with new_objects may fail, using self may return slave during lag.
+            # Deferred fields would fetch the new values during invalidation.
+            objects = list(clone.defer(None).select_for_update())
             pks = {obj.pk for obj in objects}
-            # Snapshot the new values before releasing the row locks. A later
-            # writer may otherwise hide the values we need to invalidate.
+
+            # A concurrent commit can bring more rows into the filter after
+            # the locking read. Only update rows whose old values we captured.
+            rows = clone.filter(pk__in=pks).update(**kwargs)
+
+            # The update can hide a row from the default manager. Capture its
+            # new values on the write database before releasing the locks.
             new_objects = list(
-                self.model.objects.using(clone.db).nocache().filter(pk__in=pks)
+                self.model._base_manager.using(clone.db).nocache().filter(pk__in=pks)
             )
 
         for obj in chain(objects, new_objects):
