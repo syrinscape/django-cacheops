@@ -428,7 +428,11 @@ class QuerySetMixin(object):
             # We use clone database to fetch new states, as this is the db they were written to.
             # Using router with new_objects may fail, using self may return slave during lag.
             pks = {obj.pk for obj in objects}
-            new_objects = self.model.objects.filter(pk__in=pks).using(clone.db)
+            # Snapshot the new values before releasing the row locks. A later
+            # writer may otherwise hide the values we need to invalidate.
+            new_objects = list(
+                self.model.objects.using(clone.db).nocache().filter(pk__in=pks)
+            )
 
         for obj in chain(objects, new_objects):
             invalidate_obj(obj, using=clone.db)
