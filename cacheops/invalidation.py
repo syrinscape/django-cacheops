@@ -53,20 +53,18 @@ def _get_invalidation_models(model):
     return tuple(models)
 
 
-@queue_when_in_transaction
+@queue_when_in_transaction(run_on_error=True)
 @handle_connection_failure
 def invalidate_dict(model, obj_dict, using=DEFAULT_DB_ALIAS):
     if no_invalidation.active or not settings.CACHEOPS_ENABLED:
         return
     model = model._meta.concrete_model
+    invalidate = load_script('invalidate', strip=redis_can_unlink())
+    serialized_dict = json.dumps(obj_dict, default=str)
     for invalidation_model in _get_invalidation_models(model):
-        prefix = get_prefix(
-            _cond_dnfs=[(invalidation_model._meta.db_table, list(obj_dict.items()))],
-            dbs=[using],
-        )
-        load_script('invalidate', strip=redis_can_unlink())(keys=[prefix], args=[
-            invalidation_model._meta.db_table, json.dumps(obj_dict, default=str)
-        ])
+        table = invalidation_model._meta.db_table
+        prefix = get_prefix(_cond_dnfs=[(table, list(obj_dict.items()))], dbs=[using])
+        invalidate(keys=[prefix], args=[table, serialized_dict])
         cache_invalidated.send(sender=invalidation_model, obj_dict=obj_dict)
 
 
@@ -78,7 +76,7 @@ def invalidate_obj(obj, using=DEFAULT_DB_ALIAS):
     invalidate_dict(model, get_obj_dict(model, obj), using=using)
 
 
-@queue_when_in_transaction
+@queue_when_in_transaction(run_on_error=True)
 @handle_connection_failure
 def invalidate_model(model, using=DEFAULT_DB_ALIAS):
     """

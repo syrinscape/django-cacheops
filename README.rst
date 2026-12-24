@@ -384,6 +384,13 @@ To cache result of a function call or a view for some time use:
         return HttpResponse(...)
 
 
+Set ``CACHEOPS_SIMPLE_DEFAULT_TIMEOUT`` (seconds) to give Redis-backed ``@cached``
+and ``@cached_view`` a default expiry when ``timeout`` is omitted. The setting
+is ``None`` by default, preserving unlimited retention. Explicit timeouts,
+including ``timeout=None`` for unlimited retention, take precedence. This setting
+does not change model-profile timeouts, direct ``cache.set()`` calls or FileCache.
+Existing entries retain their current expiry.
+
 ``@cached()`` will generate separate entry for each combination of decorated function and its
 arguments. Also you can use ``extra`` same way as in ``@cached_as()``, most useful for nested
 functions:

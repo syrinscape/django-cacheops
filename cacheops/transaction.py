@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
+import logging
 import threading
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 
 import six
 from django.db import DEFAULT_DB_ALIAS
@@ -19,6 +20,10 @@ from .utils import monkey_mix
 __all__ = ('queue_when_in_transaction', 'install_cacheops_transaction_support',
            'transaction_states')
 
+logger = logging.getLogger(__name__)
+
+QueuedCallback = namedtuple('QueuedCallback', 'call run_on_error')
+
 
 class TransactionState(list):
     def begin(self):
@@ -32,14 +37,29 @@ class TransactionState(list):
             self[-1]['dirty'] = self[-1]['dirty'] or context['dirty']
         else:
             # transaction
-            for func, args, kwargs in context['cbs']:
-                func(*args, **kwargs)
+            for callback in context['cbs']:
+                callback.call()
 
     def rollback(self):
         self.pop()
 
-    def push(self, item):
-        self[-1]['cbs'].append(item)
+    def push(self, call, run_on_error=False):
+        self[-1]['cbs'].append(QueuedCallback(call, run_on_error))
+
+    def recover(self):
+        # The database outcome is uncertain. Only replay callbacks explicitly
+        # safe after either commit or rollback, such as cache invalidation.
+        context = self.pop()
+        callbacks = [callback for callback in context['cbs'] if callback.run_on_error]
+        if self:
+            self[-1]['cbs'].extend(callbacks)
+            self[-1]['dirty'] = self[-1]['dirty'] or context['dirty']
+        else:
+            for callback in callbacks:
+                try:
+                    callback.call()
+                except Exception:
+                    logger.exception('Invalidation failed after interrupted transaction')
 
     def mark_dirty(self):
         self[-1]['dirty'] = True
@@ -61,10 +81,16 @@ class TransactionStates(threading.local):
 transaction_states = TransactionStates()
 
 
+def queue_when_in_transaction(func=None, run_on_error=False):
+    """Defer until commit, or also run on an unknown outcome if run_on_error is True."""
+    decorate = _queue_when_in_transaction(run_on_error)
+    return decorate(func) if func is not None else decorate
+
+
 @decorator
-def queue_when_in_transaction(call):
+def _queue_when_in_transaction(call, run_on_error):
     if transaction_states[call.using]:
-        transaction_states[call.using].push((call, (), {}))
+        transaction_states[call.using].push(call, run_on_error=run_on_error)
     else:
         return call()
 
@@ -73,19 +99,42 @@ class AtomicMixIn(object):
     def __enter__(self):
         entering = not transaction_states[self.using]
         transaction_states[self.using].begin()
-        self._no_monkey.__enter__(self)
+        try:
+            self._no_monkey.__enter__(self)
+        except BaseException:
+            transaction_states[self.using].rollback()
+            raise
         if on_commit and entering:
             on_commit(transaction_states[self.using].commit, self.using)
 
     def __exit__(self, exc_type, exc_value, traceback):
         connection = get_connection(self.using)
-        self._no_monkey.__exit__(self, exc_type, exc_value, traceback)
+        state = transaction_states[self.using]
+        context = state[-1]
+        try:
+            self._no_monkey.__exit__(self, exc_type, exc_value, traceback)
+        except BaseException:
+            # A commit callback may already have popped this frame. Do not touch
+            # another frame or repeat callbacks that have started running.
+            if state and state[-1] is context:
+                try:
+                    try:
+                        if not connection.in_atomic_block:
+                            # Roll back any uncommitted work and discard pending
+                            # Django hooks before a later transaction can reuse them.
+                            connection.close()
+                    finally:
+                        state.recover()
+                except Exception:
+                    logger.exception('Failed to clean up interrupted transaction')
+            raise
+        if not state or state[-1] is not context:
+            return
         if not connection.closed_in_transaction and exc_type is None and \
                 not connection.needs_rollback:
-            if not on_commit or transaction_states[self.using]:
-                transaction_states[self.using].commit()
+            state.commit()
         else:
-            transaction_states[self.using].rollback()
+            state.rollback()
 
 
 class CursorWrapperMixin(object):
